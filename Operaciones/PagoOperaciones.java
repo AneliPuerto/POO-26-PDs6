@@ -18,6 +18,7 @@ import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 public class PagoOperaciones {
@@ -60,14 +61,14 @@ public class PagoOperaciones {
                 mes.atDay(1), mes.plusMonths(1).atDay(1));
     }
 
-    /** Lista de pagos realizados para una reservación en específico (la reservación ya pertenece a una editorial). */
+    /*Lista de pagos realizados para una reservación en específico. */
     public List<Pago> leerPorReservacion(String reservacionId) throws FileyException {
         new ReservacionOperaciones(conexion).buscarPorId(reservacionId); // distingue "sin pagos" de "no existe"
         String sql = "SELECT " + COLUMNAS + " FROM pagos WHERE reservacion_id = ? ORDER BY fecha_pago, id";
         return consultarLista(sql, "leer los pagos de la reservación", reservacionId);
     }
 
-    /** Todos los pagos de todas las reservaciones de una editorial. */
+    /*Resumen de todos los pagos de todas las reservaciones de una editorial. */
     public List<Pago> leerPorEditorial(String editorialId) throws FileyException {
         new EditorialOperaciones(conexion).buscarPorId(editorialId);
         String sql = "SELECT p.id, p.reservacion_id, p.fecha_pago, p.monto FROM pagos p " +
@@ -95,7 +96,7 @@ public class PagoOperaciones {
         return GeneradorId.siguiente(conexion, "pagos", "P");
     }
 
-    /** Costo total, pagado y saldo de una reservación. */
+    /*Costo total, pagado y saldo de una reservación. */
     public ResumenPagos resumen(String reservacionId) throws FileyException {
         List<ResumenPagos> lista = consultarResumenes(reservacionId);
         if (lista.isEmpty()) {
@@ -104,9 +105,34 @@ public class PagoOperaciones {
         return lista.get(0);
     }
 
-    /** Costo total, pagado y saldo de todas las reservaciones. */
+    /*Costo total, pagado y saldo de todas las reservaciones. */
     public List<ResumenPagos> resumenTodas() throws FileyException {
         return consultarResumenes(null);
+    }
+
+    public List<ResumenPagos> reservacionesSaldadas() throws FileyException {
+        List<ResumenPagos> saldadas = new ArrayList<>();
+        for (ResumenPagos r : consultarResumenes(null)) {
+            if (r.estaLiquidada()) {
+                saldadas.add(r);
+            }
+        }
+        saldadas.sort(Comparator.comparing(ResumenPagos::getEditorialId)
+                .thenComparing(ResumenPagos::getReservacionId));
+        return saldadas;
+    }
+
+    /* Reservaciones activas que todavía tienen saldo por pagar (pagado menor al costo).*/
+    public List<ResumenPagos> saldosPendientes() throws FileyException {
+        List<ResumenPagos> pendientes = new ArrayList<>();
+        for (ResumenPagos r : consultarResumenes(null)) {
+            if (r.isActiva() && !r.estaLiquidada()) {
+                pendientes.add(r);
+            }
+        }
+        pendientes.sort(Comparator.comparing(ResumenPagos::getEditorialId)
+                .thenComparing(ResumenPagos::getReservacionId));
+        return pendientes;
     }
 
     // ---------- UPDATE ----------
@@ -155,9 +181,7 @@ public class PagoOperaciones {
     }
 
     // ---------- reglas de negocio ----------
-    /**
-     * @param idExcluir ID del propio pago al actualizar ("" al crear), para no sumarse a sí mismo
-     */
+
     private void validar(Pago p, String idExcluir) throws FileyException {
         if (p.getMonto().signum() <= 0) {
             throw new ReglaNegocioException("El monto del pago debe ser mayor que cero.");
@@ -210,7 +234,7 @@ public class PagoOperaciones {
         }
     }
 
-    //  apoyo interno 
+
     private Pago desdeFila(ResultSet rs) throws SQLException {
         return new Pago(
                 rs.getString("id"),

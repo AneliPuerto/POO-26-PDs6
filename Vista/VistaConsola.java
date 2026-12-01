@@ -9,10 +9,13 @@ import Datos.Stand;
 import Excepciones.FileyException;
 import Excepciones.RegistroNoEncontradoException;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 
 public class VistaConsola {
@@ -53,6 +56,189 @@ public class VistaConsola {
         }
     }
 
+
+    // ====================== CUMPLIMIENTO DE RESERVACIONES (simulado, sin UI) ======================
+
+    private static final String[] DEMO_STANDS = {"S-CUM-1", "S-CUM-2", "S-CUM-3", "S-CUM-4"};
+    private static final String[] DEMO_EDITORIALES = {"E-CUM-A", "E-CUM-B"};
+    private static final String[] DEMO_RESERVACIONES = {"R-CUM-1", "R-CUM-2", "R-CUM-3", "R-CUM-4"};
+    private static final String[] DEMO_PAGOS = {"P-CUM-1", "P-CUM-2", "P-CUM-3", "P-CUM-4"};
+
+    /**
+     * Tarea 1 (editoriales con reservación saldada) y Tarea 2 (saldos pendientes).
+     * Primero consulta los datos reales de la base y luego crea casos DEMO (con fecha límite y pagos incompletos)
+     * para comprobar que las dos consultas existen y responden bien. Al final borra lo que creó.
+     */
+    public void demostrarCumplimientoReservaciones() {
+        LocalDate hoy = LocalDate.now();
+        try {
+            titulo("3. CUMPLIMIENTO DE RESERVACIONES (fecha límite = vigencia)");
+            subtitulo("Datos actuales de la base de datos (hoy = " + hoy + ")");
+            mostrarSaldadasYPendientes();
+
+            limpiarCumplimiento(); // por si una ejecución anterior se interrumpió
+            try {
+                crearCasosDeCumplimiento(hoy);
+                titulo("3.1 CASOS DEMO: una editorial con dos reservaciones y pagos sin cubrir");
+                mostrarSaldadasYPendientes();
+                verificarCumplimiento();
+            } finally {
+                limpiarCumplimiento();
+            }
+            System.out.println("\nRegistros DEMO de cumplimiento eliminados: la base de datos quedó como estaba.");
+        } catch (FileyException e) {
+            System.out.println("\n[" + e.getClass().getSimpleName() + "] " + e.getMessage());
+        }
+    }
+
+    private void mostrarSaldadasYPendientes() throws FileyException {
+        LocalDate hoy = LocalDate.now();
+        List<ResumenPagos> todas = controlador.resumenPagosDeReservaciones();
+
+        subtitulo("TAREA 1  Editoriales que ya cumplieron (reservación saldada)");
+        System.out.println("    Ruta: Read.listarReservacionesSaldadas() -> PagoOperaciones.reservacionesSaldadas()");
+        System.out.println("          -> SQL une Reservacion + Stand (precio) + Editorial y suma los Pago de cada reservación;");
+        System.out.println("          -> ResumenPagos.estaLiquidada() (pagado >= precio del stand).");
+        Map<String, List<ResumenPagos>> porEditorial = new LinkedHashMap<>();
+        for (ResumenPagos r : controlador.listarReservacionesSaldadas()) {
+            porEditorial.computeIfAbsent(r.getEditorialId(), k -> new java.util.ArrayList<>()).add(r);
+        }
+        if (porEditorial.isEmpty()) {
+            System.out.println("    (ninguna editorial tiene una reservación saldada)");
+        }
+        for (Map.Entry<String, List<ResumenPagos>> e : porEditorial.entrySet()) {
+            List<ResumenPagos> saldadas = e.getValue();
+            int total = 0;
+            for (ResumenPagos r : todas) {
+                if (r.getEditorialId().equals(e.getKey())) {
+                    total++;
+                }
+            }
+            System.out.printf("    %-8s %-26s %d de %d reservación(es) saldada(s)%n", e.getKey(),
+                    saldadas.get(0).getEditorialNombre(), saldadas.size(), total);
+            for (ResumenPagos r : saldadas) {
+                System.out.printf(Locale.US, "        saldada: %-8s stand %-8s costo %12s  pagado %12s  límite %s%n",
+                        r.getReservacionId(), r.getStandId(), dinero(r.getCostoTotal()),
+                        dinero(r.getTotalPagado()), r.getFechaLimite());
+            }
+            for (ResumenPagos r : todas) {
+                if (r.getEditorialId().equals(e.getKey()) && !r.estaLiquidada()) {
+                    System.out.printf(Locale.US, "        no saldada: %-8s (%s, saldo %s)%n", r.getReservacionId(),
+                            r.getEstatus(hoy), dinero(r.getSaldo()));
+                }
+            }
+        }
+
+        subtitulo("TAREA 2  Saldos pendientes por reservación");
+        System.out.println("    Ruta: Read.listarSaldosPendientes() -> PagoOperaciones.saldosPendientes() -> ResumenPagos.getSaldo()");
+        List<ResumenPagos> pendientes = controlador.listarSaldosPendientes();
+        if (pendientes.isEmpty()) {
+            System.out.println("    (no hay saldos pendientes)");
+            return;
+        }
+        imprimirResumenes(pendientes);
+        BigDecimal suma = BigDecimal.ZERO;
+        for (ResumenPagos r : pendientes) {
+            suma = suma.add(r.getSaldo());
+        }
+        System.out.printf(Locale.US, "    %d reservación(es) con saldo, total por cobrar %s%n", pendientes.size(), dinero(suma));
+    }
+
+    /** Dos editoriales: A con una reservación saldada y otra vencida; B con una a tiempo y otra vencida sin pagos. */
+    private void crearCasosDeCumplimiento(LocalDate hoy) throws FileyException {
+        controlador.crearStand(DEMO_STANDS[0], "9", "10000", "DISPONIBLE");
+        controlador.crearStand(DEMO_STANDS[1], "12", "20000", "DISPONIBLE");
+        controlador.crearStand(DEMO_STANDS[2], "10", "15000", "DISPONIBLE");
+        controlador.crearStand(DEMO_STANDS[3], "6", "8000", "DISPONIBLE");
+        controlador.crearEditorial(DEMO_EDITORIALES[0], "Editorial Demo Norte", "norte@demo.example");
+        controlador.crearEditorial(DEMO_EDITORIALES[1], "Editorial Demo Sur", "sur@demo.example");
+
+        // Editorial Norte: R-CUM-1 saldada a tiempo; R-CUM-2 con abono parcial y fecha límite ya pasada
+        controlador.crearReservacion(DEMO_RESERVACIONES[0], DEMO_STANDS[0], DEMO_EDITORIALES[0],
+                hoy.minusDays(30).toString(), hoy.minusDays(10).toString(), true);
+        controlador.crearReservacion(DEMO_RESERVACIONES[1], DEMO_STANDS[1], DEMO_EDITORIALES[0],
+                hoy.minusDays(30).toString(), hoy.minusDays(5).toString(), true);
+        // Editorial Sur: R-CUM-3 a tiempo con abono parcial; R-CUM-4 vencida sin ningún pago
+        controlador.crearReservacion(DEMO_RESERVACIONES[2], DEMO_STANDS[2], DEMO_EDITORIALES[1],
+                hoy.minusDays(3).toString(), hoy.plusDays(10).toString(), true);
+        controlador.crearReservacion(DEMO_RESERVACIONES[3], DEMO_STANDS[3], DEMO_EDITORIALES[1],
+                hoy.minusDays(20).toString(), hoy.minusDays(2).toString(), true);
+
+        controlador.crearPago("P-CUM-1", DEMO_RESERVACIONES[0], hoy.minusDays(28).toString(), "4000");
+        controlador.crearPago("P-CUM-2", DEMO_RESERVACIONES[0], hoy.minusDays(15).toString(), "6000");
+        controlador.crearPago("P-CUM-3", DEMO_RESERVACIONES[1], hoy.minusDays(20).toString(), "5000");
+        controlador.crearPago("P-CUM-4", DEMO_RESERVACIONES[2], hoy.minusDays(1).toString(), "6000");
+        System.out.println("  Creados: 4 stands, 2 editoriales, 4 reservaciones y 4 pagos DEMO.");
+    }
+
+    /** Comprueba (sin UI) que las consultas devuelven justo lo esperado para los casos DEMO. */
+    private void verificarCumplimiento() throws FileyException {
+        subtitulo("VERIFICACIÓN de los casos DEMO");
+        List<ResumenPagos> saldadas = controlador.listarReservacionesSaldadas();
+        List<ResumenPagos> pendientes = controlador.listarSaldosPendientes();
+
+        comprobar("R-CUM-1 (Norte) aparece como saldada", contiene(saldadas, "R-CUM-1"));
+        comprobar("R-CUM-2 (misma editorial, abono parcial) NO aparece como saldada", !contiene(saldadas, "R-CUM-2"));
+        comprobar("R-CUM-3 y R-CUM-4 (Sur) NO aparecen como saldadas",
+                !contiene(saldadas, "R-CUM-3") && !contiene(saldadas, "R-CUM-4"));
+        comprobar("R-CUM-1 no aparece en saldos pendientes", !contiene(pendientes, "R-CUM-1"));
+        comprobar("R-CUM-2: pagado $5,000.00 y saldo $15,000.00", tiene(pendientes, "R-CUM-2", "5000.00", "15000.00"));
+        comprobar("R-CUM-3: pagado $6,000.00 y saldo $9,000.00", tiene(pendientes, "R-CUM-3", "6000.00", "9000.00"));
+        comprobar("R-CUM-4: pagado $0.00 y saldo $8,000.00 (sin ningún pago)", tiene(pendientes, "R-CUM-4", "0.00", "8000.00"));
+
+        LocalDate hoy = LocalDate.now();
+        comprobar("estatus: R-CUM-2 y R-CUM-4 VENCIDA, R-CUM-3 PENDIENTE",
+                estatus(pendientes, "R-CUM-2", hoy).equals(ResumenPagos.VENCIDA)
+                        && estatus(pendientes, "R-CUM-4", hoy).equals(ResumenPagos.VENCIDA)
+                        && estatus(pendientes, "R-CUM-3", hoy).equals(ResumenPagos.PENDIENTE));
+    }
+
+    private static boolean contiene(List<ResumenPagos> lista, String reservacionId) {
+        for (ResumenPagos r : lista) {
+            if (r.getReservacionId().equals(reservacionId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean tiene(List<ResumenPagos> lista, String reservacionId, String pagado, String saldo) {
+        for (ResumenPagos r : lista) {
+            if (r.getReservacionId().equals(reservacionId)) {
+                return r.getTotalPagado().compareTo(new BigDecimal(pagado)) == 0
+                        && r.getSaldo().compareTo(new BigDecimal(saldo)) == 0;
+            }
+        }
+        return false;
+    }
+
+    private static String estatus(List<ResumenPagos> lista, String reservacionId, LocalDate hoy) {
+        for (ResumenPagos r : lista) {
+            if (r.getReservacionId().equals(reservacionId)) {
+                return r.getEstatus(hoy);
+            }
+        }
+        return "(no está en la lista)";
+    }
+
+    private static void comprobar(String descripcion, boolean ok) {
+        System.out.println("  " + (ok ? "OK    " : "FALLO ") + descripcion);
+    }
+
+    private void limpiarCumplimiento() {
+        for (String id : DEMO_PAGOS) {
+            quietamente(() -> controlador.eliminarPago(id));
+        }
+        for (String id : DEMO_RESERVACIONES) {
+            quietamente(() -> controlador.eliminarReservacion(id));
+        }
+        for (String id : DEMO_EDITORIALES) {
+            quietamente(() -> controlador.eliminarEditorial(id));
+        }
+        for (String id : DEMO_STANDS) {
+            quietamente(() -> controlador.eliminarStand(id));
+        }
+    }
 
     private void mostrarEntidades() throws FileyException {
         subtitulo("Stands");
