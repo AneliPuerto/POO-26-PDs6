@@ -143,6 +143,16 @@ public class Read{
         return consultar(c -> new PagoOperaciones(c).resumenTodas());
     }
 
+    /** Tarea 1: reservaciones saldadas (cada una con su editorial). */
+    public List<ResumenPagos> listarReservacionesSaldadas() throws FileyException {
+        return consultar(c -> new PagoOperaciones(c).reservacionesSaldadas());
+    }
+
+    /** Tarea 2: reservaciones activas con saldo pendiente (pagado y saldo). */
+    public List<ResumenPagos> listarSaldosPendientes() throws FileyException {
+        return consultar(c -> new PagoOperaciones(c).saldosPendientes());
+    }
+
     public String siguienteIdPago() throws FileyException {
         return consultar(c -> new PagoOperaciones(c).siguienteId());
     }

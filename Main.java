@@ -15,12 +15,12 @@ public class Main {
     public static void main(String[] args) {
 
         try (Connection conexion = ConexionBD.conectar()) {
-            System.out.println("Estado: conexion exitosa (H2) -> " + conexion.getMetaData().getURL());
+            System.out.println("Estado: conexion exitosa (H2) -> " + conexion.getMetaData().getURL()); 
             boolean pagosNuevos = !InicializadorBD.existeTabla(conexion, "PAGOS");
             InicializadorBD.crearTablas(conexion);
-            InicializadorBD.insertarDatosIniciales(conexion);
+            InicializadorBD.insertarDatosIniciales(conexion); // solo al crear la tabla 
             if (pagosNuevos) {
-                InicializadorBD.insertarPagosIniciales(conexion); // abonos de ejemplo, solo al crear la tabla
+                InicializadorBD.insertarPagosIniciales(conexion); // abonos de ejemplo, solo al crear la tabla. 
             }
             System.out.println("Estado: base de datos lista (stand, editorial, reservaciones, pagos)");
         } catch (SQLException | FileyException e) {
@@ -33,7 +33,9 @@ public class Main {
             return;
         }
 
-        new VistaConsola(new Read()).demostrar();
+        VistaConsola vista = new VistaConsola(new Read());
+        vista.demostrar();
+        vista.demostrarCumplimientoReservaciones(); // reservaciones saldadas y saldos pendientes
 
         boolean sinVentana = args.length > 0 && "--sin-ventana".equals(args[0]);
         if (sinVentana || GraphicsEnvironment.isHeadless()) {
